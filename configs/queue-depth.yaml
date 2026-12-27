@@ -1,0 +1,57 @@
+suite: queue-depth
+description: >
+  Queue-depth sweep of forced-async cached reads with dedicated independent
+  computation, shared computation, yielding, parking and nice +19.
+defaults:
+  workload: cached-read
+  io_mode: forced-async
+  read_mode: sequential
+  queue_depth: 1
+  block_size: 4096
+  seed: 1
+  warmup: 5
+  duration: 30
+  repetitions: 5
+  watchdog_seconds: 30
+  trace: "off"
+randomize: true
+order_seed: 20261228
+depths: [1, 2, 4, 8, 16, 32, 64]
+quick_depths: [1, 8, 64]
+modes:
+  - id: dedicated-compute
+    label: Dedicated control core, compute OTHER nice 0
+    baseline: true
+    args:
+      placement: dedicated
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: shared-compute
+    label: Shared I/O core, compute OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: shared-yield
+    label: Shared I/O core, yield OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: yield
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: shared-park
+    label: Shared I/O core, park OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: park
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: shared-compute-nice19
+    label: Shared I/O core, compute OTHER nice +19
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 19

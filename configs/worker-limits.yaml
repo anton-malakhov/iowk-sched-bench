@@ -1,0 +1,26 @@
+suite: worker-limits
+description: >
+  Selected churn cases repeated across bounded io-wq worker limits (0 means
+  leave the kernel default unchanged). Restrictive limits are diagnostic.
+write_suite: true
+defaults:
+  io_mode: forced-async
+  queue_depth: 128
+  block_size: 4096
+  file_size_mib: 16
+  seed: 1
+  warmup: 5
+  duration: 120
+  repetitions: 3
+  watchdog_seconds: 60
+  max_write_bytes: 8000000000
+  trace: "off"
+randomize: true
+order_seed: 20261230
+limits: [0, 1, 2, 4, 8, 16]
+quick_limits: [0, 1, 4]
+templates:
+  - id: mixed-write-fsync
+    args: {workload: mixed-write-fsync, file_count: 16, fsync_frequency: 4}
+  - id: multi-file-fsync
+    args: {workload: multi-file-fsync, file_count: 16, fsync_frequency: 4}

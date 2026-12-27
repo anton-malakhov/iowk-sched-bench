@@ -1,0 +1,76 @@
+{
+  "trials": 52,
+  "valid_trials": 52,
+  "kernels": [
+    "7.0.0-56-generic"
+  ],
+  "suites": [
+    "contention",
+    "cpu-pressure",
+    "multi-ring",
+    "queue-depth",
+    "smoke",
+    "worker-churn",
+    "worker-limits"
+  ],
+  "figures": [
+    {
+      "id": "fig1",
+      "title": "IOPS by competitor mode and kernel",
+      "png": "fig1_iops_by_competitor_mode.png",
+      "svg": "fig1_iops_by_competitor_mode.svg"
+    },
+    {
+      "id": "fig2",
+      "title": "Throughput retention",
+      "png": "fig2_throughput_retention.png",
+      "svg": "fig2_throughput_retention.svg"
+    },
+    {
+      "id": "fig3",
+      "title": "P99 request latency",
+      "png": "fig3_p99_latency.png",
+      "svg": "fig3_p99_latency.svg"
+    },
+    {
+      "id": "fig5",
+      "title": "Queue depth versus IOPS",
+      "png": "fig5_queue_depth_iops.png",
+      "svg": "fig5_queue_depth_iops.svg"
+    },
+    {
+      "id": "fig6",
+      "title": "Worker creations per million operations",
+      "png": "fig6_worker_creations_per_million.png",
+      "svg": "fig6_worker_creations_per_million.svg"
+    },
+    {
+      "id": "fig7",
+      "title": "Worker lifetime histogram",
+      "png": "fig7_worker_lifetime_histogram.png",
+      "svg": "fig7_worker_lifetime_histogram.svg"
+    },
+    {
+      "id": "fig8",
+      "title": "Useful computation versus IOPS Pareto",
+      "png": "fig8_pareto_compute_vs_iops.png",
+      "svg": "fig8_pareto_compute_vs_iops.svg"
+    },
+    {
+      "id": "fig9",
+      "title": "Worker-limit effects",
+      "png": "fig9_worker_limits.png",
+      "svg": "fig9_worker_limits.svg"
+    },
+    {
+      "id": "fig10",
+      "title": "CPU duty cycle",
+      "png": "fig10_cpu_duty_cycle.png",
+      "svg": "fig10_cpu_duty_cycle.svg"
+    }
+  ],
+  "skipped_plots": [
+    "fig4 (Worker scheduling-delay CCDF): No worker scheduling-delay trace histograms (tracing unavailable or not collected).",
+    "fig11 (Representative trace timeline): No correlated trace timeline available (tracing not collected)."
+  ]
+}

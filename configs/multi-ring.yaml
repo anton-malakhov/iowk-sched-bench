@@ -1,0 +1,25 @@
+suite: multi-ring
+description: >
+  One io_uring and one submitting application thread per core. Compares N
+  workers sharing N cores, N-1 workers plus a dedicated I/O core, and N-1
+  ordinary workers plus an opportunistic nice+19 worker sharing the I/O core.
+  Reported separately because the producer topology changes.
+defaults:
+  workload: multi-ring
+  io_mode: forced-async
+  read_mode: sequential
+  queue_depth: 4
+  block_size: 4096
+  file_size_mib: 64
+  seed: 1
+  warmup: 5
+  duration: 30
+  repetitions: 3
+  watchdog_seconds: 30
+  app_burst_units: 50
+  trace: "off"
+randomize: true
+order_seed: 20270101
+workers: [3, 4, 6, 8]
+quick_workers: [3]
+modes: [shared, dedicated, opportunistic]

@@ -1,0 +1,21 @@
+suite: cpu-pressure
+description: >
+  Duty-cycle sweep of the compute-yield synthetic worker on the shared I/O core,
+  measuring useful computation and cached-read I/O with a 100 us CPU-time burst.
+defaults:
+  workload: cached-read
+  io_mode: forced-async
+  read_mode: sequential
+  queue_depth: 1
+  block_size: 4096
+  seed: 1
+  warmup: 5
+  duration: 30
+  repetitions: 5
+  watchdog_seconds: 30
+  trace: "off"
+randomize: true
+order_seed: 20261231
+burst_us: 100
+duties: [0, 10, 25, 50, 75, 90, 100]
+quick_duties: [0, 50, 100]

@@ -1,0 +1,62 @@
+suite: worker-churn
+description: >
+  Buffered write/fsync worker-pool churn cases. Persistent-storage tests
+  require explicit --allow-write-tests and a private directory under
+  --test-directory. Sizes and total bytes are capped; only created files are
+  removed. Mixed-write-fsync is intentionally unordered pool stress and does
+  not imply durability ordering.
+write_suite: true
+defaults:
+  workload: write-only
+  io_mode: forced-async
+  queue_depth: 8
+  block_size: 4096
+  file_count: 1
+  fsync_frequency: 16
+  file_size_mib: 16
+  seed: 1
+  warmup: 5
+  duration: 120
+  repetitions: 3
+  watchdog_seconds: 60
+  max_write_bytes: 8000000000
+  trace: "off"
+randomize: true
+order_seed: 20261229
+cases:
+  - id: write-only-forced-f1-d32-s16k
+    label: Write-only, forced async, 1 file, depth 32, 16 KiB
+    args: {workload: write-only, io_mode: forced-async, file_count: 1, queue_depth: 32, block_size: 16384}
+  - id: write-only-natural-f16-d128-s4k
+    label: Write-only, natural, 16 files, depth 128, 4 KiB
+    args: {workload: write-only, io_mode: natural, file_count: 16, queue_depth: 128, block_size: 4096}
+  - id: write-fsync-forced-f1-d8-s4k-freq1
+    label: Write-fsync, forced async, 1 file, depth 8, fsync every 1 write
+    args: {workload: write-fsync, io_mode: forced-async, file_count: 1, queue_depth: 8, block_size: 4096, fsync_frequency: 1}
+  - id: write-fsync-forced-f1-d8-s4k-freq16
+    label: Write-fsync, forced async, 1 file, depth 8, fsync every 16 writes
+    args: {workload: write-fsync, io_mode: forced-async, file_count: 1, queue_depth: 8, block_size: 4096, fsync_frequency: 16}
+  - id: write-fsync-natural-f4-d32-s16k-freq4
+    label: Write-fsync, natural, 4 files, depth 32, 16 KiB, fsync every 4
+    args: {workload: write-fsync, io_mode: natural, file_count: 4, queue_depth: 32, block_size: 16384, fsync_frequency: 4}
+  - id: multi-file-fsync-forced-f16-d32-s4k-freq4
+    label: Multi-file-fsync, forced async, 16 files, depth 32, fsync every 4
+    args: {workload: multi-file-fsync, io_mode: forced-async, file_count: 16, queue_depth: 32, block_size: 4096, fsync_frequency: 4}
+  - id: multi-file-fsync-forced-f64-d128-s4k-freq16
+    label: Multi-file-fsync, forced async, 64 files, depth 128, fsync every 16
+    args: {workload: multi-file-fsync, io_mode: forced-async, file_count: 64, queue_depth: 128, block_size: 4096, fsync_frequency: 16}
+  - id: same-file-fsync-forced-f1-d8-s4k-freq1
+    label: Same-file linked write+fsync pairs, forced async, depth 8
+    args: {workload: same-file-fsync, io_mode: forced-async, file_count: 1, queue_depth: 8, block_size: 4096, fsync_frequency: 1}
+  - id: mixed-write-fsync-forced-f16-d128-s4k-freq4
+    label: Mixed unordered write/fsync, forced async, 16 files, depth 128
+    args: {workload: mixed-write-fsync, io_mode: forced-async, file_count: 16, queue_depth: 128, block_size: 4096, fsync_frequency: 4}
+  - id: mixed-write-fsync-natural-f64-d128-s16k-freq16
+    label: Mixed unordered write/fsync, natural, 64 files, depth 128, 16 KiB
+    args: {workload: mixed-write-fsync, io_mode: natural, file_count: 64, queue_depth: 128, block_size: 16384, fsync_frequency: 16}
+  - id: alternating-mixed-write-fsync-forced-f16-d64-s4k-freq4
+    label: Alternating 10 s burst / 6 s idle, mixed write/fsync, 16 files
+    args: {workload: mixed-write-fsync, io_mode: forced-async, file_count: 16, queue_depth: 64, block_size: 4096, fsync_frequency: 4, burst_seconds: 10, idle_seconds: 6}
+  - id: alternating-write-fsync-forced-f4-d32-s4k-freq1
+    label: Alternating 10 s burst / 6 s idle, write-fsync, 4 files
+    args: {workload: write-fsync, io_mode: forced-async, file_count: 4, queue_depth: 32, block_size: 4096, fsync_frequency: 1, burst_seconds: 10, idle_seconds: 6}

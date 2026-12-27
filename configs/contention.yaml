@@ -1,0 +1,119 @@
+suite: contention
+description: >
+  Primary contention matrix (section 11): forced-async 4 KiB cached reads at
+  depth 1; producer on A, io-wq workers on B; competitor moved between the
+  dedicated control core C and the shared I/O core B.
+defaults:
+  workload: cached-read
+  io_mode: forced-async
+  read_mode: sequential
+  queue_depth: 1
+  block_size: 4096
+  seed: 1
+  warmup: 5
+  duration: 30
+  repetitions: 5
+  watchdog_seconds: 30
+  trace: "off"
+randomize: true
+order_seed: 20261227
+baseline_id: B
+cases:
+  - id: A
+    label: No competitor (independent-core reference)
+    args:
+      competitor_mode: none
+      placement: dedicated
+  - id: B
+    label: Dedicated control core C, compute OTHER nice 0
+    args:
+      placement: dedicated
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: C
+    label: Shared core B, compute OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: D
+    label: Shared core B, spin OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: spin
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: E
+    label: Shared core B, pause OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: pause
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: F
+    label: Shared core B, yield OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: yield
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: G
+    label: Shared core B, park (eventfd) OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: park
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: H
+    label: Shared core B, compute OTHER nice +5
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 5
+  - id: I
+    label: Shared core B, compute OTHER nice +10
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 10
+  - id: J
+    label: Shared core B, compute OTHER nice +15
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 15
+  - id: K
+    label: Shared core B, compute OTHER nice +19
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 19
+  - id: L
+    label: Shared core B, compute BATCH nice 0
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: BATCH
+      competitor_nice: 0
+  - id: M
+    label: Shared core B, compute SCHED_IDLE (nice N/A)
+    args:
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: IDLE
+      competitor_nice: 0
+  - id: N
+    label: Shared core B, adaptive spin/park competitor OTHER nice 0
+    args:
+      placement: shared
+      competitor_mode: adaptive
+      competitor_policy: OTHER
+      competitor_nice: 0
+      spin_us: 100
+      adaptive_notify_every: 1

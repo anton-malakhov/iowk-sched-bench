@@ -1,0 +1,70 @@
+suite: smoke
+description: >
+  Fast end-to-end smoke coverage: all three cached-read paths, dedicated and
+  shared placement, competitor modes, multi-ring, placement and output checks.
+defaults:
+  workload: cached-read
+  io_mode: forced-async
+  read_mode: sequential
+  queue_depth: 1
+  block_size: 4096
+  seed: 1
+  warmup: 0.5
+  duration: 2
+  repetitions: 1
+  watchdog_seconds: 10
+  trace: "off"
+randomize: false
+order_seed: 20261227
+cases:
+  - id: sync-pread
+    label: Synchronous pread depth 1, no competitor
+    args:
+      io_mode: sync
+      competitor_mode: none
+  - id: uring-ordinary
+    label: Ordinary io_uring cached reads, no competitor
+    args:
+      io_mode: uring
+      competitor_mode: none
+  - id: forced-async-dedicated
+    label: Forced async cached reads, dedicated control CPU, compute OTHER nice 0
+    args:
+      io_mode: forced-async
+      placement: dedicated
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: forced-async-shared
+    label: Forced async cached reads, shared I/O CPU, compute OTHER nice 0
+    args:
+      io_mode: forced-async
+      placement: shared
+      competitor_mode: compute
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: forced-async-shared-yield
+    label: Forced async cached reads, shared I/O CPU, yield competitor
+    args:
+      io_mode: forced-async
+      placement: shared
+      competitor_mode: yield
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: forced-async-shared-park
+    label: Forced async cached reads, shared I/O CPU, parked competitor
+    args:
+      io_mode: forced-async
+      placement: shared
+      competitor_mode: park
+      competitor_policy: OTHER
+      competitor_nice: 0
+  - id: multiring-dedicated-n3
+    label: Multi-ring dedicated I/O core (3 cores, 2 app workers)
+    args:
+      workload: multi-ring
+      io_mode: forced-async
+      multi_ring_mode: dedicated
+      workers: 3
+      queue_depth: 2
+      competitor_mode: none
