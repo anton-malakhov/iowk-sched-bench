@@ -138,10 +138,67 @@ class AnalysisTests(unittest.TestCase):
         self.assertIn("fig4", report)
         self.assertIn("No worker scheduling-delay trace histograms", report)
 
+    def test_baseline_requires_unique_compatible_repetition(self):
+        df, _, _ = analyze.load_dataframe(self.results)
+        b = df[(df.config_id == "B") & (df.repetition == 1)].copy()
+        c = df[(df.config_id == "C") & (df.repetition == 1)]
+        for field, value in [("trace_provenance", "traced"), ("trace_mode", "perf"),
+                             ("campaign_id", "other"), ("measurement_seconds", 1),
+                             ("benchmark_binary_sha256", "other"), ("submission_mode", "continuous")]:
+            with self.subTest(field=field):
+                other = b.copy()
+                other[field] = value
+                other["iops"] = 42
+                result = analyze.compute_derived(pd.concat([other, b, c], ignore_index=True))
+                self.assertEqual(result.iloc[-1].baseline_iops, 1000)
+        ambiguous = analyze.compute_derived(pd.concat([b, b, c], ignore_index=True))
+        self.assertFalse(ambiguous.iloc[-1].paired)
+        self.assertTrue(pd.isna(ambiguous.iloc[-1].baseline_iops))
+
+    def test_perf_external_wakeup_idle_switch_and_foreign_worker(self):
+        events, _ = parse_trace.parse_perf_text("""bench 100/101 [001] 3.000000000: task:task_rename: pid=101 oldcomm=bench newcomm=iou-wrk-100
+external 22/22 [002] 3.000001000: sched:sched_wakeup: iou-wrk-100:101 [120] CPU:001
+swapper 0/0 [001] 3.000001123: sched:sched_switch: swapper:0 [120] R ==> iou-wrk-100:101 [120]
+external 22/22 [002] 3.000002000: sched:sched_wakeup: comm=iou-wrk-22 pid=23 prio=120 target_cpu=001
+swapper 0/0 [001] 3.000004000: sched:sched_switch: prev_comm=idle prev_pid=0 prev_state=R ==> next_comm=iou-wrk-22 next_pid=23
+""")
+        own = parse_trace.scope_perf(events, 100)
+        self.assertEqual(len(own), 3)
+        analysis = parse_trace.analyze_events(own)
+        self.assertEqual(analysis["runnable_delays_ns"], [123])
+        self.assertEqual(analysis["summary"]["worker_creations"], 0)
+        self.assertEqual(analysis["summary"]["workers_without_birth_event"], 1)
+
+    def test_binary_perf_with_embedded_event_name(self):
+        from unittest.mock import patch
+        raw = self.root / "perf.data"
+        raw.write_bytes(b"PERFILE2\\0sched_switch")
+        with patch.object(parse_trace.subprocess, "Popen") as popen:
+            proc = popen.return_value.__enter__.return_value
+            proc.stdout = iter(["x 1/2 [001] 1.000000001: sched:sched_wakeup: comm=iou-wrk-1 pid=5"])
+            proc.wait.return_value = 0
+            events, _ = parse_trace.load_perf(raw)
+            self.assertEqual(events[0]["fields"]["target_pid"], 5)
+            self.assertIn("--ns", popen.call_args.args[0])
+
+    def test_worker_lifetime_window(self):
+        events, _ = parse_trace.parse_perf_text("""bench 100/100 [001] 1.0: sched:sched_process_fork: child_pid=101 child_comm=bench
+bench 100/101 [001] 1.1: task:task_rename: pid=101 newcomm=iou-wrk-100
+external 22/22 [002] 1.2: sched:sched_wakeup: comm=iou-wrk-100 pid=101
+idle 0/0 [001] 1.3: sched:sched_switch: prev_pid=0 next_pid=101 next_comm=iou-wrk-100
+iou-wrk-100 100/101 [001] 1.4: sched:sched_process_exit: comm=iou-wrk-100 pid=101
+""")
+        s = parse_trace.analyze_events(events, 1_250_000_000, 1_350_000_000)["summary"]
+        self.assertEqual((s["worker_creations_total"], s["worker_exits_total"]), (1, 1))
+        self.assertEqual((s["worker_creations"], s["worker_exits"]), (0, 0))
+        self.assertEqual((s["workers_alive_at_start"], s["workers_alive_at_end"]), (1, 1))
+        self.assertEqual(s["runnable_delay_samples"], 0)
+
     def test_trace_parser_updates_trial(self) -> None:
         raw = self.root / "trace_raw.log"
         rows = [
             "ts_ns,event,pid,tid,cpu,arg1,arg2,arg3,arg4,arg5",
+            "900,sched_process_fork,100,1,2,bench,1,bench,5,0",
             "1000,task_rename,100,1,2,5,iowq-bench,iou-wrk-123,0,0",
             "1000,io_uring_submit_req,100,1,2,1,read,0,0,0",
             "1200,io_uring_queue_async_work,100,1,2,1,read,0,0,0",
@@ -166,6 +223,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertAlmostEqual(summary["request_submit_to_complete_p50_us"], 2.0, places=6)
         updated = json.loads(trial_path.read_text())
         self.assertTrue(updated["trace_enabled"])
+        self.assertIsNone(updated["trace_events_lost"])
         self.assertEqual(updated["worker_source"], "trace_events")
         self.assertEqual(updated["worker_creations"], 1)
         self.assertAlmostEqual(updated["worker_sched_delay_p99_us"], 0.5, places=6)

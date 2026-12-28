@@ -99,6 +99,18 @@ class CliTests(unittest.TestCase):
         self.assertTrue(workers.exists())
         self.assertIn("lifetime_seconds", workers.read_text())
 
+    def test_continuous_cached_reads(self) -> None:
+        _, _, trial = self.run_bench([
+            "--workload", "cached-read", "--io-mode", "forced-async",
+            "--warmup", "0.1", "--duration", "0.3", "--queue-depth", "8",
+            "--submission-mode", "continuous",
+        ])
+        self.assertTrue(trial["valid"], trial.get("invalid_reason"))
+        self.assertEqual(trial["submission_mode"], "continuous")
+        self.assertGreater(trial["measurement_end_ns"], trial["measurement_start_ns"])
+        self.assertGreater(trial["completed_operations"], 0)
+        self.assertEqual(trial["failed_operations"], 0)
+
     def test_competitor_shared_and_policy(self) -> None:
         proc, path, trial = self.run_bench([
             "--workload", "cached-read", "--io-mode", "forced-async",

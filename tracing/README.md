@@ -58,24 +58,32 @@ Events and fields:
 
 | Event | arg1..arg5 |
 |---|---|
-| `sched_switch` | prev_comm, prev_pid, next_comm, next_pid, next_prio |
+| `sched_switch` | prev_comm, prev_pid, next_comm, next_pid, prev_state |
 | `sched_wakeup` / `sched_wakeup_new` | comm, target_pid, prio, target_cpu, 0 |
 | `sched_process_fork` | parent_comm, parent_pid, child_comm, child_pid, 0 |
 | `sched_process_exit` | comm, pid, prio, 0, 0 |
 | `task_rename` | pid, oldcomm, newcomm, 0, 0 |
-| `io_uring_queue_async_work` | user_data, op_str, hashed, 0, 0 |
-| `io_uring_submit_req` | user_data, op_str, flags, 0, 0 |
+| `io_uring_queue_async_work` | user_data, opcode, hashed, 0, 0 |
+| `io_uring_submit_req` | user_data, opcode, flags, 0, 0 |
 | `io_uring_complete` | user_data, res, cflags, 0, 0 |
 
-The script filters on `pid == $1` (benchmark thread group) to keep volume
-manageable; events for other tasks are intentionally absent, so gaps in a
-timeline do not imply the CPU was idle.
+Attach before worker creation. The collector learns TIDs from benchmark
+worker renames and accepts switches in both directions and remote wakeups.
+First dispatch before rename may be absent. Use short trace runs because
+the parser retains decoded events in memory.
 
 ## perf fallback
 
+The fallback records scheduler and lifecycle events system-wide, including
+forks of unrelated processes. Keep raw recordings private. The parser needs
+the benchmark TGID in `trial.json` as `benchmark_pid` (set by the runner).
+It uses worker renames, switch-outs and exits to establish ownership before
+matching wakeups. Use BPF for request-level io_uring events. Stop the
+standalone recorder with SIGINT after the trial.
+
 ```bash
 sudo tracing/perf_collect.sh <benchmark-pid> perf.data
-sudo perf script -i perf.data -F comm,pid,tid,cpu,time,event,trace > trace_raw.log
+sudo perf script --ns -i perf.data -F comm,pid,tid,cpu,time,event,trace > trace_raw.log
 python3 tracing/parse_trace.py --raw trace_raw.log --trial trial.json \
     --format perf --output trace_summary.json
 ```
@@ -102,13 +110,12 @@ event not present in the trace stream. Therefore `parse_trace.py` reports:
   data correlate; already-running workers, inline completions, multiple requests
   per wakeup and simultaneous workers are handled by leaving unmatched events
   uncorrelated rather than guessing.
-- **Worker lifecycle:** TIDs named `iou-wrk-*` discovered from `task_rename`,
-  `sched_switch`, `sched_wakeup*` and `sched_process_fork`, exited from
-  `sched_process_exit`; lifetimes and peak counts are written to
-  `workers_trace.csv`, and required trial fields are updated with
-  `worker_source = "trace_events"`. Events lost to ring-buffer overflow cannot be
-  counted reliably by these collectors; `trace_events_lost` is recorded as 0
-  with an explicit note field.
+- **Worker lifecycle.** A fork establishes birth. A first observation or rename
+  establishes existence only. If birth events are missing, the trial retains
+  its monitor counters. The trace summary distinguishes whole-recording counts
+  from counts in the half-open interval `[measurement_start_ns, measurement_end_ns)`.
+  Wakeup and switch must both fall inside that interval. Legacy files without
+  boundaries use the full recording. Unknown trace loss is JSON `null`.
 - **Timeline:** a representative window around the first observed positive
   runnable interval is written to `trace_timeline.csv` for figure 11 when enough
   events correlate.

@@ -198,6 +198,7 @@ Placement and competitor:
 Workload parameters:
   --queue-depth N         Outstanding requests (default 1)
   --block-size N          Request size in bytes (default 4096)
+  --submission-mode batch|continuous  Cached async reads (default batch)
   --read-mode seq|random  Read offset pattern (default seq)
   --seed N                Seed (default 1)
   --file-size-mib N       Read file default 64 MiB; write file default 16 MiB
@@ -378,6 +379,7 @@ ParseResult parse_cli(int argc, char** argv) {
             }
         } else if (arg == "--bounded-worker-limit") ok = take_int(c.bounded_worker_limit);
         else if (arg == "--unbounded-worker-limit") ok = take_int(c.unbounded_worker_limit);
+        else if (arg == "--submission-mode") ok = take(c.submission_mode);
         else if (arg == "--queue-depth") ok = take_int(c.queue_depth);
         else if (arg == "--block-size") ok = take_int(c.block_size);
         else if (arg == "--read-mode") {
@@ -471,6 +473,11 @@ bool validate_config(Config& c, std::string* error, std::vector<std::string>* wa
     if (c.competitor_mode < 0) c.competitor_mode = static_cast<int>(CompetitorMode::None);
     const auto cmode = static_cast<CompetitorMode>(c.competitor_mode);
 
+    if (c.submission_mode != "batch" && c.submission_mode != "continuous")
+        return fail("--submission-mode must be batch or continuous");
+    if (c.submission_mode == "continuous" &&
+        (c.workload != Workload::CachedRead || c.io_mode == IoMode::Sync))
+        return fail("continuous submission requires asynchronous cached reads");
     if (c.queue_depth < 1 || c.queue_depth > 4096)
         return fail("--queue-depth must be in [1, 4096]");
     if (c.block_size < 1 || c.block_size > 1024 * 1024)

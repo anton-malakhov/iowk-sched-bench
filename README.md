@@ -249,3 +249,23 @@ mode match. `report/report.md` will then contain three kernel series or label an
 missing kernel explicitly.
 
 No license file is included; add one only if authorized by the project owner.
+
+## Comparing batch and continuous submission
+
+Asynchronous cached reads default to `--submission-mode batch`, which drains
+a group before refilling. In `continuous` mode the producer refills freed
+slots after each completion or group of available completions. Queue depth
+is an upper bound in both modes. Keep the two experiments in separate output
+directories for independent plots.
+
+```bash
+python3 scripts/run.py --suite queue-depth --submission-mode batch --output results/batch
+python3 scripts/run.py --suite queue-depth --submission-mode continuous --output results/continuous
+```
+
+Each suite invocation creates a campaign ID. Use `--resume` to reuse the
+last campaign for this machine, kernel and suite. Pass the same explicit
+`--campaign-id` for split runs that should share controls. Matching also
+requires compatible trace settings, executable hash, workload, producer and
+I/O CPUs, warmup and duration. Duplicate controls for one repetition leave
+the comparison unset with a `baseline_error` in the trial CSV.

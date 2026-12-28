@@ -473,18 +473,24 @@ def generate_all_plots(trials: pd.DataFrame, agg: pd.DataFrame, out_dir: Path) -
     out_dir.mkdir(parents=True, exist_ok=True)
     results: list[dict[str, Any]] = []
     skipped: list[str] = []
+    # Scheduling figures need traced trials. Throughput figures exclude them.
+    traces = trials
+    if "trace_provenance" in trials:
+        trials = trials[trials.trace_provenance == "untraced"]
+    if "trace_provenance" in agg:
+        agg = agg[agg.trace_provenance == "untraced"]
     specs = [
         ("fig1", "IOPS by competitor mode and kernel", lambda: plot_iops_by_mode(agg, out_dir)),
         ("fig2", "Throughput retention", lambda: plot_throughput_retention(agg, out_dir)),
         ("fig3", "P99 request latency", lambda: plot_p99_latency(agg, out_dir)),
-        ("fig4", "Worker scheduling-delay CCDF", lambda: plot_worker_sched_ccdf(trials, out_dir)),
+        ("fig4", "Worker scheduling-delay CCDF", lambda: plot_worker_sched_ccdf(traces, out_dir)),
         ("fig5", "Queue depth versus IOPS", lambda: plot_queue_depth(agg, out_dir)),
         ("fig6", "Worker creations per million operations", lambda: plot_worker_creations(agg, out_dir)),
         ("fig7", "Worker lifetime histogram", lambda: plot_worker_lifetimes(trials, out_dir)),
         ("fig8", "Useful computation versus IOPS Pareto", lambda: plot_pareto(trials, out_dir)),
         ("fig9", "Worker-limit effects", lambda: plot_worker_limits(agg, out_dir)),
         ("fig10", "CPU duty cycle", lambda: plot_cpu_duty(agg, out_dir)),
-        ("fig11", "Representative trace timeline", lambda: plot_trace_timeline(trials, out_dir)),
+        ("fig11", "Representative trace timeline", lambda: plot_trace_timeline(traces, out_dir)),
     ]
     for fid, title, fn in specs:
         try:

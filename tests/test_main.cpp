@@ -151,6 +151,15 @@ void test_json() {
 
 void test_options() {
     {
+        const char* argv[] = {"iowq-bench", "--io-mode", "forced-async", "--submission-mode", "continuous"};
+        ParseResult pr = parse_cli(5, const_cast<char**>(argv));
+        check(pr.ok && pr.config.submission_mode == "continuous", "continuous async reads");
+        argv[2] = "sync";
+        check(!parse_cli(5, const_cast<char**>(argv)).ok, "sync continuous rejected");
+        argv[4] = "invalid";
+        check(!parse_cli(5, const_cast<char**>(argv)).ok, "invalid submission mode rejected");
+    }
+    {
         const char* argv[] = {"iowq-bench", "--workload", "cached-read", "--io-mode", "sync",
                               "--queue-depth", "2", "--duration", "1"};
         ParseResult pr = parse_cli(9, const_cast<char**>(argv));

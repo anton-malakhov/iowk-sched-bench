@@ -44,6 +44,9 @@ void TrialResult::write_json(const std::string& path) const {
     kv_u64(jb, "seed", seed);
     jb.kv("workload", workload);
     jb.kv("io_mode", io_mode);
+    jb.kv("submission_mode", submission_mode);
+    jb.kv("measurement_start_ns", measurement_start_ns);
+    jb.kv("measurement_end_ns", measurement_end_ns);
     jb.kv("queue_depth", queue_depth);
     jb.kv("block_size", block_size);
     jb.kv("file_count", file_count);
@@ -229,6 +232,7 @@ bool write_config_json(const std::string& path, const Config& cfg,
     jb.kv("io_mode", to_string(cfg.io_mode));
     jb.kv("read_mode", to_string(cfg.read_pattern));
     jb.kv("seed", static_cast<unsigned long long>(cfg.seed));
+    jb.kv("submission_mode", cfg.submission_mode);
     jb.kv("queue_depth", cfg.queue_depth);
     jb.kv("block_size", cfg.block_size);
     jb.kv("file_size_mib", cfg.effective_file_size_mib());
