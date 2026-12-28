@@ -1,7 +1,8 @@
 {
-  "trials": 52,
-  "valid_trials": 52,
+  "trials": 513,
+  "valid_trials": 512,
   "kernels": [
+    "6.8.0-163-generic",
     "7.0.0-56-generic"
   ],
   "suites": [
@@ -9,9 +10,7 @@
     "cpu-pressure",
     "multi-ring",
     "queue-depth",
-    "smoke",
-    "worker-churn",
-    "worker-limits"
+    "smoke"
   ],
   "figures": [
     {
@@ -39,28 +38,10 @@
       "svg": "fig5_queue_depth_iops.svg"
     },
     {
-      "id": "fig6",
-      "title": "Worker creations per million operations",
-      "png": "fig6_worker_creations_per_million.png",
-      "svg": "fig6_worker_creations_per_million.svg"
-    },
-    {
-      "id": "fig7",
-      "title": "Worker lifetime histogram",
-      "png": "fig7_worker_lifetime_histogram.png",
-      "svg": "fig7_worker_lifetime_histogram.svg"
-    },
-    {
       "id": "fig8",
       "title": "Useful computation versus IOPS Pareto",
       "png": "fig8_pareto_compute_vs_iops.png",
       "svg": "fig8_pareto_compute_vs_iops.svg"
-    },
-    {
-      "id": "fig9",
-      "title": "Worker-limit effects",
-      "png": "fig9_worker_limits.png",
-      "svg": "fig9_worker_limits.svg"
     },
     {
       "id": "fig10",
@@ -71,6 +52,9 @@
   ],
   "skipped_plots": [
     "fig4 (Worker scheduling-delay CCDF): No worker scheduling-delay trace histograms (tracing unavailable or not collected).",
+    "fig6 (Worker creations per million operations): No worker-churn/worker-limits creation-rate data.",
+    "fig7 (Worker lifetime histogram): No procfs worker lifetime samples from churn suites.",
+    "fig9 (Worker-limit effects): No worker-limits suite data.",
     "fig11 (Representative trace timeline): No correlated trace timeline available (tracing not collected)."
   ]
 }
