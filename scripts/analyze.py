@@ -80,6 +80,9 @@ def load_dataframe(input_dir: Path) -> tuple[pd.DataFrame, list[dict[str, Any]],
     schema_notes: list[str] = []
     for t in raw:
         row = dict(t)
+        row.setdefault("submission_mode", "batch")
+        row.setdefault("campaign_id", "legacy")
+        row.setdefault("trace_mode", "unknown" if t.get("trace_enabled") else "off")
         mr = t.get("multi_ring")
         if isinstance(mr, dict):
             row["multi_ring_mode"] = mr.get("mode")
@@ -95,11 +98,8 @@ def load_dataframe(input_dir: Path) -> tuple[pd.DataFrame, list[dict[str, Any]],
         else:
             row["workers"] = None
         row["trace_provenance"] = (
-            "traced" if (t.get("trace_enabled") and (
-                t.get("worker_sched_delay_p99_us") is not None or
-                t.get("worker_sched_delay_p50_us") is not None or
-                t.get("trace_summary_file")
-            )) else "untraced"
+            "traced" if t.get("trace_enabled") or row["trace_mode"] in ("perf", "bpf")
+            else "untraced"
         )
         row["useful_computation_retention"] = np.nan
         row["throughput_retention"] = np.nan
@@ -150,11 +150,11 @@ def compute_derived(df: pd.DataFrame) -> pd.DataFrame:
         df["cpu_time_seconds"], np.nan)
 
     shared_dims = ["machine_id", "kernel_version", "suite", "workload", "io_mode",
-                   "read_mode", "queue_depth", "block_size", "file_count",
+                   "trace_provenance", "trace_mode", "campaign_id", "benchmark_binary_sha256",
+                   "measurement_seconds", "warmup_seconds", "producer_cpu", "io_cpu",
+                   "submission_mode", "read_mode", "queue_depth", "block_size", "file_count",
                    "fsync_frequency", "seed", "multi_ring_workers"]
-    for c in shared_dims:
-        if c not in df.columns:
-            df[c] = None
+    shared_dims = [dim for dim in shared_dims if dim in valid.columns]
 
     # Build baseline group lookup per (suite, kernel, baseline config id, dims).
     def find_baselines(row: pd.Series, use_repetition: bool) -> pd.DataFrame:
@@ -164,10 +164,8 @@ def compute_derived(df: pd.DataFrame) -> pd.DataFrame:
         mask = pd.Series(True, index=valid.index)
         for dim in shared_dims:
             a = row.get(dim)
-            b = valid[dim] if dim in valid.columns else None
-            if a is None or (isinstance(a, float) and pd.isna(a)) or b is None:
-                continue
-            mask &= (b.isna() | (b == a))
+            b = valid[dim]
+            mask &= b.isna() if pd.isna(a) else b.eq(a)
         mask &= (valid["config_id"] == baseline_id)
         mask &= (valid["suite"] == row.get("suite"))
         mask &= (valid["kernel_version"] == row.get("kernel_version"))
@@ -185,6 +183,9 @@ def compute_derived(df: pd.DataFrame) -> pd.DataFrame:
         base_all = find_baselines(row, use_repetition=False)
         base_rep = find_baselines(row, use_repetition=True)
         is_self_baseline = str(row.get("config_id")) == baseline_id
+        if len(base_rep) > 1:
+            df.at[idx, "baseline_error"] = "ambiguous baseline for repetition"
+            continue
         if is_self_baseline:
             biops = row.get("iops")
             bp99 = row.get("latency_p99_us")
@@ -236,7 +237,8 @@ GROUP_KEYS = [
     "competitor_policy", "competitor_nice", "read_mode", "queue_depth",
     "block_size", "file_count", "fsync_frequency", "bounded_worker_limit",
     "workers", "multi_ring_mode", "competitor_duty_cycle", "burst_us",
-    "trace_provenance",
+    "trace_provenance", "trace_mode", "campaign_id", "benchmark_binary_sha256",
+    "measurement_seconds", "warmup_seconds", "submission_mode", "producer_cpu", "io_cpu",
 ]
 
 
@@ -351,8 +353,7 @@ def summary_rows(df: pd.DataFrame) -> list[list[str]]:
     if valid.empty:
         return []
     rows: list[list[str]] = []
-    group_cols = ["kernel_version", "suite", "config_id", "competitor_mode", "placement",
-                  "competitor_policy", "competitor_nice", "trace_provenance"]
+    group_cols = GROUP_KEYS
     for keys, sub in valid.groupby([c for c in group_cols if c in valid.columns], dropna=False, sort=True):
         if not isinstance(keys, tuple):
             keys = (keys,)
@@ -377,6 +378,9 @@ def summary_rows(df: pd.DataFrame) -> list[list[str]]:
                 pass
             mode += f" nice +{nice_val}" if isinstance(nice_val, int) and nice_val > 0 else f" nice {nice_val}"
         prov = "traced" if kdict.get("trace_provenance") == "traced" else "untraced"
+        if prov == "traced" and sched.empty:
+            sched_str = "n/a (no pairs)"
+        prov += f" / {kdict.get('trace_mode')} / {kdict.get('submission_mode')} / {str(kdict.get('campaign_id'))[:10]}"
         rows.append([
             str(kdict.get("kernel_version")), str(kdict.get("suite")), str(kdict.get("config_id")),
             mode, str(kdict.get("placement")), str(n), iops_str, p99_str, sched_str, prov,
@@ -391,7 +395,13 @@ def observations(df: pd.DataFrame) -> list[str]:
     valid = df[df["valid_bool"]]
     if valid.empty:
         return ["No valid trials were available; no empirical observations can be made."]
-    for kernel, kdf in valid.groupby("kernel_version"):
+    have_delay = valid["worker_sched_delay_p99_us"].notna().any()
+    valid = valid[valid.trace_provenance == "untraced"]
+    dimensions = ["kernel_version", "machine_id", "campaign_id", "benchmark_binary_sha256",
+                  "measurement_seconds", "warmup_seconds", "submission_mode", "queue_depth",
+                  "block_size", "io_mode", "read_mode", "producer_cpu", "io_cpu", "seed"]
+    for key, kdf in valid.groupby([c for c in dimensions if c in valid], dropna=False):
+        kernel = f"{key[0]} ({kdf.iloc[0].campaign_id}, {kdf.iloc[0].submission_mode})"
         cdf = kdf[kdf["suite"] == "contention"]
         if cdf.empty:
             continue
@@ -443,7 +453,7 @@ def observations(df: pd.DataFrame) -> list[str]:
         else:
             obs.append("Worker turnover was measured on only one kernel (" + str(kernels[0]) +
                        "); a cross-kernel turnover comparison is not available yet.")
-    if valid["worker_sched_delay_p99_us"].notna().sum() == 0:
+    if not have_delay:
         obs.append("No trace-derived worker scheduling-delay samples are present; worker scheduling "
                    "delay cannot be separated from other latency components in this report.")
     return obs

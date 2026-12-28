@@ -17,7 +17,9 @@ import math
 import re
 import subprocess
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
+from collections.abc import Iterable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +58,7 @@ def parse_bpf(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
             f: dict[str, Any] = {}
             if ev == "sched_switch":
                 f = {"prev_comm": a[0], "prev_pid": int(a[1] or -1), "next_comm": a[2],
-                     "next_pid": int(a[3] or -1), "next_prio": int(a[4] or 0)}
+                     "next_pid": int(a[3] or -1), "prev_state": a[4]}
             elif ev in ("sched_wakeup", "sched_wakeup_new"):
                 f = {"comm": a[0], "target_pid": int(a[1] or -1), "prio": int(a[2] or 0),
                      "target_cpu": int(a[3] or -1)}
@@ -75,19 +77,19 @@ def parse_bpf(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     return events, notes
 
 
-_PERF_RE = re.compile(r"^\s*(?P<comm>.+?)\s+(?P<pid>\d+)(?:/(?P<tid>\d+))?\s+\[(?P<cpu>\d+)\]\s+(?P<ts>\d+\.\d+):\s+(?:[^:]+:)?(?P<event>[\w_]+):\s*(?P<rest>.*)$")
+_PERF_RE = re.compile(r"^\s*(?P<comm>.+?)\s+(?P<pid>\d+)(?:\s*/\s*(?P<tid>\d+))?\s+\[(?P<cpu>\d+)\]\s+(?P<ts>\d+\.\d+):\s+(?:[^:]+:)?(?P<event>[\w_]+):\s*(?P<rest>.*)$")
 _KV_RE = re.compile(r"(\w+)=(\"[^\"]*\"|\S+)")
 
 
-def parse_perf_text(text: str) -> tuple[list[dict[str, Any]], list[str]]:
+def parse_perf_text(text: str | Iterable[str]) -> tuple[list[dict[str, Any]], list[str]]:
     events: list[dict[str, Any]] = []
     notes = ["perf fallback parsing is best-effort; verify tracepoint field names on the running kernel"]
-    for line in text.splitlines():
+    for line in (text.splitlines() if isinstance(text, str) else text):
         m = _PERF_RE.match(line)
         if not m:
             continue
         ev = m.group("event")
-        ts = int(float(m.group("ts")) * 1e9)
+        ts = int(Decimal(m.group("ts")) * 1_000_000_000)
         pid = int(m.group("pid"))
         tid = int(m.group("tid") or m.group("pid"))
         cpu = int(m.group("cpu"))
@@ -112,9 +114,24 @@ def parse_perf_text(text: str) -> tuple[list[dict[str, Any]], list[str]]:
                     f[k] = v
             else:
                 f[k] = v
-        # Ensure comm is available for events that may omit it.
-        f.setdefault("prev_comm", comm if ev == "sched_switch" else f.get("prev_comm", ""))
-        f.setdefault("next_comm", f.get("next_comm", ""))
+        # perf may pretty-print scheduler payloads instead of key=value.
+        rest = m.group("rest")
+        if ev == "sched_switch" and "next_pid" not in f:
+            sw = re.search(r"(.+?):(\d+)\s+\[\d+\]\s+(\S+)\s+==>\s+(.+?):(\d+)\s+\[", rest)
+            if not sw:
+                continue
+            f.update(prev_comm=sw[1], prev_pid=int(sw[2]), prev_state=sw[3],
+                     next_comm=sw[4], next_pid=int(sw[5]))
+        elif ev in ("sched_wakeup", "sched_wakeup_new"):
+            if "pid" in f:
+                f["target_pid"] = f["pid"]
+            elif "target_pid" not in f:
+                wake = re.match(r"(.+?):(\d+)\s+\[", rest)
+                if not wake:
+                    continue
+                f.update(comm=wake[1], target_pid=int(wake[2]))
+        elif ev == "sched_process_exit":
+            f.setdefault("pid", tid)
         f.setdefault("comm", comm)
         events.append({"ts": ts, "event": ev, "pid": pid, "tid": tid, "cpu": cpu, "fields": f})
     events.sort(key=lambda e: e["ts"])
@@ -122,21 +139,20 @@ def parse_perf_text(text: str) -> tuple[list[dict[str, Any]], list[str]]:
 
 
 def load_perf(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    sample = path.read_bytes()[:4096]
-    if b"ts_ns," in sample:
+    with path.open("rb") as stream:
+        magic = stream.read(8)
+    if magic.startswith(b"ts_ns,"):
         return parse_bpf(path)
-    try:
-        text = path.read_text(errors="replace")
-    except OSError as exc:
-        raise ValueError(f"cannot read perf raw file: {exc}")
-    if "sched_switch" in text or "sched:sched_switch" in text:
-        return parse_perf_text(text)
-    # Binary perf.data: convert with perf script.
-    try:
-        out = subprocess.check_output(["perf", "script", "-i", str(path)], text=True, stderr=subprocess.PIPE, timeout=60)
-    except Exception as exc:
-        raise ValueError(f"perf.data conversion failed (perf script): {exc}")
-    return parse_perf_text(out)
+    if magic not in (b"PERFILE2", b"2ELIFREP"):
+        with path.open(errors="replace") as stream:
+            return parse_perf_text(stream)
+    cmd = ["perf", "script", "--ns", "-F", "comm,pid,tid,cpu,time,event,trace", "-i", str(path)]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, errors="replace") as proc:
+        assert proc.stdout is not None
+        parsed = parse_perf_text(proc.stdout)
+        if proc.wait():
+            raise ValueError("perf script conversion failed")
+        return parsed
 
 
 def is_worker_comm(comm: str | None) -> bool:
@@ -160,15 +176,48 @@ def log_histogram_csv(samples_ns: list[float], path: Path) -> None:
                 w.writerow([i, int(edges[i]), int(math.ceil(edges[i + 1])), int(c)])
 
 
-def analyze_events(events: list[dict[str, Any]]) -> dict[str, Any]:
-    events = sorted(events, key=lambda e: e["ts"])
-    event_counts = Counter(e["event"] for e in events)
+def scope_perf(events: list[dict[str, Any]], pid: int) -> list[dict[str, Any]]:
+    """Identify members by TGID before accepting events from other contexts."""
+    workers = set()
+    for e in events:
+        if e["pid"] != pid:
+            continue
+        f = e["fields"]
+        if e["event"] == "task_rename" and is_worker_comm(f.get("newcomm")):
+            workers.add(f.get("pid", e["tid"]))
+        elif e["event"] == "sched_switch" and is_worker_comm(f.get("prev_comm")):
+            workers.add(f["prev_pid"])
+        elif e["event"] == "sched_process_exit" and is_worker_comm(f.get("comm")):
+            workers.add(e["tid"])
+    scoped = []
+    for e in events:
+        f = e["fields"]
+        if e["event"] == "sched_switch":
+            if f.get("prev_pid") not in workers and f.get("next_pid") not in workers:
+                continue
+            for side in ("prev", "next"):
+                if f.get(side + "_pid") not in workers and is_worker_comm(f.get(side + "_comm")):
+                    f[side + "_comm"] = "other"
+        elif e["event"] in ("sched_wakeup", "sched_wakeup_new"):
+            if f.get("target_pid") not in workers:
+                continue
+        elif e["pid"] != pid:
+            continue
+        scoped.append(e)
+    return scoped
+
+
+def analyze_events(events: list[dict[str, Any]], start: int = 0,
+                   end: int = 2**64) -> dict[str, Any]:
+    events.sort(key=lambda e: e["ts"])
+    event_counts = Counter(e["event"] for e in events if start <= e["ts"] < end)
+    births: dict[int, int] = {}
     worker_tids: set[int] = set()
     worker_comm: dict[int, str] = {}
     first_seen: dict[int, int] = {}
     last_seen: dict[int, int] = {}
     exited: dict[int, int] = {}
-    pending_wakeups: dict[int, list[int]] = defaultdict(list)
+    pending_wakeups: dict[int, int] = {}
     runnable_delays_ns: list[float] = []
     runnable_intervals: list[tuple[int, int, int]] = []
     wakeups_total = 0
@@ -200,16 +249,19 @@ def analyze_events(events: list[dict[str, Any]]) -> dict[str, Any]:
         ts = e["ts"]
         ev = e["event"]
         f = e["fields"]
+        measured = start <= ts < end
+        if ev.startswith("io_uring_") and not measured:
+            continue
         if ev == "sched_switch":
             pc, pp = f.get("prev_comm", ""), f.get("prev_pid", -1)
             nc, np_ = f.get("next_comm", ""), f.get("next_pid", -1)
             if is_worker_comm(pc) and pp > 0:
                 touch_worker(pp, pc, ts)
+                pending_wakeups.pop(pp, None)
             if is_worker_comm(nc) and np_ > 0:
                 touch_worker(np_, nc, ts)
-                q = pending_wakeups.get(np_)
-                if q:
-                    wake_ts = q.pop(0)
+                wake_ts = pending_wakeups.pop(np_, None)
+                if measured and wake_ts is not None:
                     delay = ts - wake_ts
                     if delay >= 0:
                         runnable_delays_ns.append(float(delay))
@@ -221,10 +273,12 @@ def analyze_events(events: list[dict[str, Any]]) -> dict[str, Any]:
             if is_worker_comm(comm) or tpid in worker_tids:
                 if is_worker_comm(comm) and tpid > 0:
                     touch_worker(tpid, comm, ts)
-                if tpid > 0:
+                if measured and tpid > 0:
                     wakeups_total += 1
-                    pending_wakeups[tpid].append(ts)
+                    pending_wakeups[tpid] = ts
         elif ev == "sched_process_fork":
+            if f.get("child_pid", -1) > 0:
+                births[f["child_pid"]] = ts
             if is_worker_comm(f.get("child_comm", "")) and f.get("child_pid", -1) > 0:
                 touch_worker(f["child_pid"], f["child_comm"], ts)
         elif ev == "task_rename":
@@ -243,6 +297,7 @@ def analyze_events(events: list[dict[str, Any]]) -> dict[str, Any]:
                     if tpid not in exited:
                         exited[tpid] = ts
                         live.discard(tpid)
+                        pending_wakeups.pop(tpid, None)
         elif ev == "io_uring_submit_req":
             ud = f.get("user_data")
             if ud is not None:
@@ -281,13 +336,32 @@ def analyze_events(events: list[dict[str, Any]]) -> dict[str, Any]:
             "lifetime_seconds": lifetime, "exit_observed": ex is not None,
             "alive_at_end": ex is None, "comm": worker_comm.get(tid, ""),
         })
+    # A rename/first switch proves existence, not birth. Some io-wq
+    # creation paths bypass sched_process_fork. Preserve monitor counts then.
+    created = {t: births[t] for t in worker_tids if t in births and births[t] <= first_seen[t]}
+    changes = Counter()
+    for t in worker_tids:
+        changes[created.get(t, first_seen[t])] += 1
+        if t in exited:
+            changes[exited[t]] -= 1
+    population = sum(delta for ts, delta in changes.items() if ts < start)
+    initial = peak = population
+    for ts in sorted(changes):
+        if start <= ts < end:
+            population += changes[ts]
+            peak = max(peak, population)
     summary: dict[str, Any] = {
         "events_total": len(events),
         "event_counts": dict(event_counts),
-        "worker_creations": len(worker_tids),
-        "worker_exits": len(exited),
-        "peak_workers": max_live,
-        "workers_alive_at_end": len(worker_tids) - len(exited),
+        "worker_creations": sum(start <= ts < end for ts in created.values()),
+        "worker_exits": sum(start <= ts < end for ts in exited.values()),
+        "worker_creations_total": len(created),
+        "worker_exits_total": len(exited),
+        "workers_without_birth_event": len(worker_tids) - len(created),
+        "peak_workers_overall": max_live,
+        "peak_workers": peak,
+        "workers_alive_at_start": initial,
+        "workers_alive_at_end": population,
         "worker_wakeups_total": wakeups_total,
         "worker_wakeups_matched": wakeups_matched,
         "runnable_delay_samples": len(runnable_delays_ns),
@@ -401,13 +475,13 @@ def update_trial(trial_path: Path, fmt: str, summary: dict[str, Any], runnable_w
         trial["worker_sched_delay_max_us"] = summary.get("worker_sched_delay_max_us")
     if runnable_written:
         trial["worker_sched_delay_histogram_file"] = "worker_sched_delay_histogram.csv"
-    if int(summary.get("worker_creations") or 0) > 0:
+    if summary["worker_creations_total"] and not summary["workers_without_birth_event"]:
         trial["worker_creations"] = summary["worker_creations"]
         trial["worker_exits"] = summary["worker_exits"]
         trial["peak_workers"] = summary["peak_workers"]
-        trial["worker_creations_total"] = summary["worker_creations"]
-        trial["worker_exits_total"] = summary["worker_exits"]
-        trial["peak_workers_overall"] = summary["peak_workers"]
+        trial["worker_creations_total"] = summary["worker_creations_total"]
+        trial["worker_exits_total"] = summary["worker_exits_total"]
+        trial["peak_workers_overall"] = summary["peak_workers_overall"]
         trial["worker_alive_at_end"] = summary["workers_alive_at_end"]
         trial["worker_source"] = "trace_events"
         if workers_file_written:
@@ -415,8 +489,8 @@ def update_trial(trial_path: Path, fmt: str, summary: dict[str, Any], runnable_w
     trial["trace_enabled"] = True
     trial["trace_mode"] = fmt
     trial["trace_summary_file"] = "trace_summary.json"
-    trial["trace_events_lost"] = 0
-    trial["trace_events_lost_note"] = "bpftrace/perf collector does not expose a reliable lost-event counter; 0 is a placeholder"
+    trial["trace_events_lost"] = None
+    trial["trace_events_lost_note"] = "bpftrace/perf collector does not expose a reliable lost-event counter"
     if timeline_written:
         trial["trace_timeline_file"] = "trace_timeline.csv"
     trial["trace_runnable_delay_samples"] = summary.get("runnable_delay_samples", 0)
@@ -451,7 +525,18 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"error: parsing {raw}: {exc}", file=sys.stderr)
         return 1
-    analysis = analyze_events(events)
+    trial = json.loads(trial_path.read_text()) if trial_path.exists() else {}
+    if args.format == "perf":
+        if not trial.get("benchmark_pid"):
+            print("error: system-wide perf input requires benchmark_pid", file=sys.stderr)
+            return 1
+        events = scope_perf(events, int(trial["benchmark_pid"]))
+    start = trial.get("measurement_start_ns", 0)
+    end = trial.get("measurement_end_ns", 2**64)
+    analysis = analyze_events(events, start, end)
+    if not analysis["summary"]["event_counts"].get("sched_switch"):
+        print("error: no benchmark worker switches in measurement window", file=sys.stderr)
+        return 1
     summary = analysis["summary"]
     summary["source_format"] = args.format
     summary["notes"] = notes

@@ -67,6 +67,7 @@ struct Config {
     bool io_mode_set = false;
     ReadPattern read_pattern = ReadPattern::Sequential;
     uint64_t seed = 1;
+    std::string submission_mode = "batch";
     int queue_depth = 1;
     int block_size = 4096;
 

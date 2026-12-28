@@ -6,7 +6,7 @@
  *   sudo bpftrace tracing/iowq_trace.bt <benchmark-pid> > trace_raw.log
  *
  * Output is CSV: ts_ns,event,pid,tid,cpu,arg1,arg2,arg3,arg4,arg5
- * The script filters tracepoints to the benchmark thread group (pid == $1).
+ * Track worker targets across idle switches and external wakeups.
  * Events are correlated offline by tracing/parse_trace.py. Timestamps use the
  * bpftrace nsecs builtin (monotonic clock domain); userspace latency is
  * CLOCK_MONOTONIC on the same machine, and the parser reports correlation
@@ -17,22 +17,22 @@ BEGIN
     printf("ts_ns,event,pid,tid,cpu,arg1,arg2,arg3,arg4,arg5\n");
 }
 
-tracepoint:sched:sched_switch /pid == $1/
+tracepoint:sched:sched_switch /@workers[args->prev_pid] || @workers[args->next_pid]/
 {
     printf("%llu,sched_switch,%d,%d,%d,%s,%d,%s,%d,%d\n",
            nsecs, pid, tid, cpu,
            args->prev_comm, args->prev_pid, args->next_comm, args->next_pid,
-           args->next_prio);
+           args->prev_state);
 }
 
-tracepoint:sched:sched_wakeup /pid == $1/
+tracepoint:sched:sched_wakeup /@workers[args->pid]/
 {
     printf("%llu,sched_wakeup,%d,%d,%d,%s,%d,%d,%d,0\n",
            nsecs, pid, tid, cpu, args->comm, args->pid, args->prio,
            args->target_cpu);
 }
 
-tracepoint:sched:sched_wakeup_new /pid == $1/
+tracepoint:sched:sched_wakeup_new /@workers[args->pid]/
 {
     printf("%llu,sched_wakeup_new,%d,%d,%d,%s,%d,%d,%d,0\n",
            nsecs, pid, tid, cpu, args->comm, args->pid, args->prio,
@@ -48,26 +48,30 @@ tracepoint:sched:sched_process_fork /pid == $1/
 
 tracepoint:sched:sched_process_exit /pid == $1/
 {
+    delete(@workers[args->pid]);
     printf("%llu,sched_process_exit,%d,%d,%d,%s,%d,%d,0,0\n",
            nsecs, pid, tid, cpu, args->comm, args->pid, args->prio);
 }
 
 tracepoint:task:task_rename /pid == $1/
 {
+    if (strncmp(args->newcomm, "iou-wrk-", 8) == 0) {
+        @workers[args->pid] = 1;
+    }
     printf("%llu,task_rename,%d,%d,%d,%d,%s,%s,0,0\n",
            nsecs, pid, tid, cpu, args->pid, args->oldcomm, args->newcomm);
 }
 
 tracepoint:io_uring:io_uring_queue_async_work /pid == $1/
 {
-    printf("%llu,io_uring_queue_async_work,%d,%d,%d,%llu,%s,%d,0,0\n",
-           nsecs, pid, tid, cpu, args->user_data, args->op_str, args->hashed);
+    printf("%llu,io_uring_queue_async_work,%d,%d,%d,%llu,%u,%d,0,0\n",
+           nsecs, pid, tid, cpu, args->user_data, args->opcode, args->hashed);
 }
 
 tracepoint:io_uring:io_uring_submit_req /pid == $1/
 {
-    printf("%llu,io_uring_submit_req,%d,%d,%d,%llu,%s,%llu,0,0\n",
-           nsecs, pid, tid, cpu, args->user_data, args->op_str, args->flags);
+    printf("%llu,io_uring_submit_req,%d,%d,%d,%llu,%u,%llu,0,0\n",
+           nsecs, pid, tid, cpu, args->user_data, args->opcode, args->flags);
 }
 
 tracepoint:io_uring:io_uring_complete /pid == $1/
@@ -78,5 +82,6 @@ tracepoint:io_uring:io_uring_complete /pid == $1/
 
 END
 {
+    clear(@workers);
     printf("%llu,END,0,0,-1,0,0,0,0,0\n", nsecs);
 }

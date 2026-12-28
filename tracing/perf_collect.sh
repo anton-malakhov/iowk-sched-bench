@@ -1,24 +1,16 @@
 #!/usr/bin/env bash
-# Perf fallback collector for iowq-sched-bench (best-effort; run as root or
-# with perf_event_paranoid <= 1). Usage:
-#   sudo tracing/perf_collect.sh <benchmark-pid> <output-perf.data>
-# Then convert with:
-#   sudo perf script -i <output-perf.data> -F comm,pid,tid,cpu,time,event,trace > trace_raw.log
-# and pass --format perf to tracing/parse_trace.py.
+# Stop with SIGINT after the trial. The parser needs benchmark_pid in trial.json.
 set -euo pipefail
-if [[ $# -lt 2 ]]; then
-  echo "usage: $0 <pid> <output-perf.data>" >&2
+if [[ $# != 2 || ! $1 =~ ^[1-9][0-9]*$ ]]; then
+  echo "usage: $0 <benchmark-pid> <output-perf.data>" >&2
   exit 2
 fi
-pid="$1"
-out="$2"
-exec perf record -p "$pid" -o "$out" \
-  -e sched:sched_switch \
-  -e sched:sched_wakeup \
-  -e sched:sched_wakeup_new \
+# Scope by target comm here and by TGID offline. A per-process recording
+# drops idle -> worker switches and wakeups from other tasks.
+exec perf record -a --clockid mono -o "$2" \
+  -e sched:sched_switch --filter 'prev_comm ~ "iou-wrk-*" || next_comm ~ "iou-wrk-*"' \
+  -e sched:sched_wakeup --filter 'comm ~ "iou-wrk-*"' \
+  -e sched:sched_wakeup_new --filter 'comm ~ "iou-wrk-*"' \
   -e sched:sched_process_fork \
-  -e sched:sched_process_exit \
-  -e task:task_rename \
-  -e io_uring:io_uring_queue_async_work \
-  -e io_uring:io_uring_submit_req \
-  -e io_uring:io_uring_complete
+  -e sched:sched_process_exit --filter 'comm ~ "iou-wrk-*"' \
+  -e task:task_rename --filter 'newcomm ~ "iou-wrk-*"'

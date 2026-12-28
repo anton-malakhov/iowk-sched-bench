@@ -288,6 +288,7 @@ void append_common_identity(TrialResult& r, const Config& cfg, const std::string
     r.workload = to_string(cfg.workload);
     r.io_mode = to_string(cfg.io_mode);
     r.read_mode = to_string(cfg.read_pattern);
+    r.submission_mode = cfg.submission_mode;
     r.queue_depth = cfg.queue_depth;
     r.block_size = cfg.block_size;
     r.file_count = cfg.file_count;
@@ -816,6 +817,8 @@ int run_trial(Config cfg) {
         std::string err;
         measurement_ran = run_phase_dispatch(cfg.measurement_seconds, true, stats, multi_outcome, &err);
         snap1 = capture();
+        r.measurement_start_ns = snap0.time_ns;
+        r.measurement_end_ns = snap1.time_ns;
         if (!measurement_ran) {
             phase_error = "measurement: " + err;
         }

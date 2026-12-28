@@ -27,6 +27,9 @@ struct TrialResult {
     uint64_t seed = 0;
     std::string workload;
     std::string io_mode;
+    std::string submission_mode = "batch";
+    uint64_t measurement_start_ns = 0;
+    uint64_t measurement_end_ns = 0;
     int queue_depth = 0;
     int block_size = 0;
     int file_count = 0;

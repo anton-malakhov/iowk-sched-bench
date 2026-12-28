@@ -349,6 +349,7 @@ void CachedReadWorkload::run_async_phase(uint64_t deadline_ns, double watchdog_s
     };
 
     bool stop_loop = false;
+    const bool continuous = cfg_.submission_mode == "continuous";
     while (!stop_loop && !external_stop.load(std::memory_order_relaxed)) {
         const uint64_t now = now_monotonic_ns();
         if (now >= deadline_ns && in_flight == 0) break;
@@ -402,6 +403,8 @@ void CachedReadWorkload::run_async_phase(uint64_t deadline_ns, double watchdog_s
 
         bool progress_this_round = false;
         while (!stop_loop) {
+            // Refill freed slots before waiting for the rest of the batch.
+            if (continuous && progress_this_round) break;
             struct io_uring_cqe* cqes[64];
             unsigned n = io_uring_peek_batch_cqe(&ring_, cqes, 64);
             if (n > 0) {

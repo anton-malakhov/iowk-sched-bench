@@ -37,7 +37,7 @@ from collect_system_info import collect as collect_system_info  # noqa: E402
 
 # Arguments passed straight to the benchmark, in deterministic order.
 FLAG_ORDER = [
-    "workload", "io_mode", "read_mode", "queue_depth", "block_size",
+    "workload", "io_mode", "read_mode", "submission_mode", "queue_depth", "block_size",
     "file_size_mib", "file_count", "fsync_frequency", "seed",
     "producer_cpu", "io_cpu", "competitor_cpu", "control_cpu", "placement",
     "competitor_mode", "competitor_policy", "competitor_nice",
@@ -275,6 +275,7 @@ def make_signature(suite: str, case: dict[str, Any], repetition: int, args: argp
         "trace": trace,
         "test_directory": test_dir if is_write_case(case) else None,
         "max_write_bytes": max_write_bytes if is_write_case(case) else None,
+        "campaign_id": args.campaign_id,
         "profile": args.profile,
     }
 
@@ -373,15 +374,7 @@ def start_trace_collector(trace: str, pid: int, run_dir: Path) -> tuple[subproce
         err_path = run_dir / "trace_collector.stderr"
         out_f = open(run_dir / "trace_collector.stdout", "wb")
         err_f = open(err_path, "wb")
-        events = [
-            "sched:sched_switch", "sched:sched_wakeup", "sched:sched_wakeup_new",
-            "sched:sched_process_fork", "sched:sched_process_exit",
-            "task:task_rename", "io_uring:io_uring_queue_async_work",
-            "io_uring:io_uring_submit_req", "io_uring:io_uring_complete",
-        ]
-        cmd = ["perf", "record", "-p", str(pid), "-o", str(raw_path)]
-        for ev in events:
-            cmd += ["-e", ev]
+        cmd = ["bash", str(ROOT / "tracing" / "perf_collect.sh"), str(pid), str(raw_path)]
         proc = subprocess.Popen(cmd, stdout=out_f, stderr=err_f)
         return proc, out_f, err_f, raw_path.name
     raise ValueError(f"unknown trace mode {trace}")
@@ -500,6 +493,11 @@ def run_trial(binary: Path, suite: str, case: dict[str, Any], repetition: int,
             trial = json.loads(trial_path.read_text())
         except Exception:
             trial = {}
+    if trial:
+        trial["campaign_id"] = args.campaign_id
+        trial["benchmark_pid"] = proc.pid
+        trial["trace_mode"] = trace
+        write_json(trial_path, trial)
     trace_summary = ""
     if trace != "off" and not trace_error and rc == 0 and trial_path.exists():
         parser = ROOT / "tracing" / "parse_trace.py"
@@ -514,6 +512,10 @@ def run_trial(binary: Path, suite: str, case: dict[str, Any], repetition: int,
         else:
             trace_summary = "trace_summary.json"
             trial = json.loads(trial_path.read_text())
+    if trace_error and trial:
+        trial["valid"] = False
+        trial["invalid_reason"] = trace_error
+        write_json(trial_path, trial)
     duration_s = time.time() - started
     result = {
         "case_id": case["id"],
@@ -544,6 +546,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repetitions", type=int)
     ap.add_argument("--duration", type=float, help="Override measurement seconds for every case")
     ap.add_argument("--warmup", type=float, help="Override warm-up seconds for every case")
+    ap.add_argument("--submission-mode", choices=["batch", "continuous"],
+                    help="Override cached-read queue refill behavior")
+    ap.add_argument("--campaign-id", help="Explicit pairing group for split suite runs")
     ap.add_argument("--resume", action="store_true",
                     help="Skip completed valid trials whose configuration and binary match")
     ap.add_argument("--trace", choices=["off", "perf", "bpf"], default=None)
@@ -571,6 +576,9 @@ def main(argv: list[str] | None = None) -> int:
 
     cases = build_cases(config, args.profile)
     cases = apply_overrides(cases, args, config)
+    if args.submission_mode:
+        for case in cases:
+            case["args"]["submission_mode"] = args.submission_mode
     repetitions = case_repetitions(config, args.profile, args.repetitions)
     if repetitions < 1:
         print("error: repetitions must be >= 1", file=sys.stderr)
@@ -633,6 +641,12 @@ def main(argv: list[str] | None = None) -> int:
     suite_dir = output / sanitize_id(machine) / sanitize_id(kernel) / sanitize_id(suite)
     ensure_dir(suite_dir)
     prepare_suite_dir(suite_dir)
+    campaign_file = suite_dir / ".last-campaign"
+    if not args.campaign_id and args.resume and campaign_file.exists():
+        args.campaign_id = campaign_file.read_text().strip()
+    args.campaign_id = args.campaign_id or uuid.uuid4().hex
+    if not args.dry_run:
+        campaign_file.write_text(args.campaign_id + "\n")
 
     order_seed = args.seed if args.seed is not None else int(config.get("order_seed", 20261227))
     randomize = bool(config.get("randomize", True)) and not args.no_randomize
